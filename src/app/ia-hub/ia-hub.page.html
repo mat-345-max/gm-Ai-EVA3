@@ -1,0 +1,790 @@
+<ion-header>
+  <ion-toolbar color="dark">
+    <ion-title>GM AI Assistant</ion-title>
+  </ion-toolbar>
+</ion-header>
+
+<ion-content class="ion-padding">
+  <div class="hub-shell">
+    <div class="hero-panel">
+      <p class="eyebrow">GM-COMPONENTS</p>
+      <h1>FAQ IA + Recomendaciones + Agentes EV2</h1>
+      <p class="hero-copy">
+        El modo FAQ usa la IA de atencion y catalogo. El modo Recomendaciones usa tu motor principal de gm-ai-assistant.
+        El modo Agentes EV2 responde con agentes especializados y deja evidencia tecnica bajo demanda.
+      </p>
+    </div>
+
+    <ion-segment class="hub-tabs" [value]="activeTab" (ionChange)="changeTab($any($event.detail.value) || 'faq')">
+      <ion-segment-button value="faq">
+        <ion-label>FAQ IA</ion-label>
+      </ion-segment-button>
+
+      <ion-segment-button value="recommendation">
+        <ion-label>Recomendaciones</ion-label>
+      </ion-segment-button>
+
+      <ion-segment-button value="agents-ev2">
+        <ion-label>Agentes EV2</ion-label>
+      </ion-segment-button>
+
+      <ion-segment-button value="observability-ev3">
+        <ion-label>Observabilidad EV3</ion-label>
+      </ion-segment-button>
+    </ion-segment>
+
+    <!-- ═══════════════════════════════════════════════════ FAQ ══ -->
+    <div *ngIf="activeTab === 'faq'" class="mode-panel">
+      <form [formGroup]="faqForm" (ngSubmit)="submitFaq()">
+        <ion-item>
+          <ion-label position="stacked">Pregunta</ion-label>
+          <ion-textarea
+            formControlName="pregunta"
+            autoGrow="true"
+            placeholder="Ejemplo: Que vende GM-COMPONENTS? Tienen procesadores AMD? Que graficas hay disponibles?"
+          ></ion-textarea>
+        </ion-item>
+
+        <div class="action-row">
+          <ion-button expand="block" type="submit" class="gm-submit-btn" [disabled]="loadingFaq">
+            {{ loadingFaq ? 'Consultando...' : 'Consultar FAQ' }}
+          </ion-button>
+          <ion-button expand="block" fill="outline" color="light" type="button" (click)="resetFaq()">
+            Limpiar
+          </ion-button>
+        </div>
+      </form>
+
+      <ion-card *ngIf="faqResult">
+        <ion-card-header>
+          <ion-card-title>Respuesta</ion-card-title>
+        </ion-card-header>
+
+        <ion-card-content>
+          <p class="faq-answer">{{ faqResult.respuesta }}</p>
+
+          <div class="result-block" *ngIf="faqResult.sugerencias?.length">
+            <h3>Sugerencias</h3>
+            <ul class="result-list">
+              <li *ngFor="let item of faqResult.sugerencias">{{ item }}</li>
+            </ul>
+          </div>
+
+          <div class="result-block" *ngIf="faqResult.productosRelacionados?.length">
+            <h3>Productos relacionados</h3>
+            <div class="faq-carousel">
+              <div class="faq-carousel-track">
+                <div class="faq-product-card" *ngFor="let item of faqResult.productosRelacionados">
+                  <img *ngIf="item.image" [src]="item.image" [alt]="item.nombre" class="faq-product-image" />
+                  <div class="faq-product-content">
+                    <p><strong>{{ item.nombre }}</strong></p>
+                    <p>{{ item.descripcion }}</p>
+                    <p>{{ item.precio | currency:'CLP':'symbol':'1.0-0' }}</p>
+                    <p class="faq-stock">Stock: <strong>{{ item.stock }}</strong></p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </ion-card-content>
+      </ion-card>
+    </div>
+
+    <!-- ══════════════════════════════════════ RECOMENDACIONES ══ -->
+    <div *ngIf="activeTab === 'recommendation'" class="mode-panel">
+      <div class="summaryStrip">
+        <div class="summaryChip" *ngFor="let chip of recommendationSummaryChips">{{ chip }}</div>
+      </div>
+
+      <ion-card>
+        <ion-card-header class="cardHeaderRow">
+          <div>
+            <ion-card-title>Recomendaciones</ion-card-title>
+            <p class="sectionLead">La IA te hace preguntas antes de recomendar para ser mas precisa.</p>
+          </div>
+          <ion-button fill="outline" color="light" size="small" (click)="resetRecommendationConversation()">
+            Reiniciar
+          </ion-button>
+        </ion-card-header>
+
+        <ion-card-content>
+          <div class="chatLog">
+            <article
+              *ngFor="let entry of recommendationMessages"
+              [ngClass]="entry.role === 'assistant' ? 'chatBubble assistantBubble' : 'chatBubble userBubble'"
+            >
+              <span class="bubbleRole">{{ entry.role === 'assistant' ? 'IA' : 'Tu' }}</span>
+              <p>{{ entry.text }}</p>
+            </article>
+          </div>
+
+          <div class="quickOptionRow" *ngIf="quickOptions.length">
+            <button
+              type="button"
+              class="quickOption"
+              *ngFor="let option of quickOptions"
+              [disabled]="loadingRecommendation"
+              (click)="submitRecommendationQuickOption(option)"
+            >
+              {{ option }}
+            </button>
+          </div>
+
+          <form class="recommendationForm" (ngSubmit)="submitRecommendationForm()">
+            <ion-item>
+              <ion-label position="stacked">Mensaje</ion-label>
+              <ion-textarea
+                name="recommendationDraft"
+                autoGrow="true"
+                [(ngModel)]="recommendationDraft"
+                [placeholder]="recommendationPlaceholder"
+              ></ion-textarea>
+            </ion-item>
+
+            <ion-item *ngIf="currentStep === 'initial'">
+              <ion-label position="stacked">Presupuesto CLP (obligatorio)</ion-label>
+              <ion-input
+                type="text"
+                inputmode="numeric"
+                [value]="recommendationBudget"
+                placeholder="Ejemplo: $600.000"
+                (ionInput)="onBudgetInput($event)"
+              ></ion-input>
+            </ion-item>
+
+            <p class="formError" *ngIf="budgetError">{{ budgetError }}</p>
+
+            <div class="action-row action-row-single">
+              <ion-button expand="block" type="submit" class="gm-submit-btn" [disabled]="loadingRecommendation">
+                {{ loadingRecommendation ? 'Pensando...' : recommendationButtonLabel }}
+              </ion-button>
+            </div>
+          </form>
+        </ion-card-content>
+      </ion-card>
+
+      <ion-card *ngIf="activeProduct && activeSlide; else emptyRecommendationState">
+        <ion-card-header>
+          <ion-card-title>Resultado</ion-card-title>
+        </ion-card-header>
+
+        <ion-card-content>
+          <div class="carouselShowcase">
+            <div class="carouselHero">
+              <div>
+                <p class="carouselEyebrow">{{ activeSlide.title }}</p>
+                <h3 class="carouselHeadline">{{ activeProduct.nombre }}</h3>
+                <p class="carouselSubtitle">{{ activeSlide.subtitle }}</p>
+                <p class="carouselBody">{{ activeSlide.body }}</p>
+              </div>
+              <div class="carouselHeroMeta">
+                <span class="heroMetaChip">{{ activeProduct.marca || 'Marca general' }}</span>
+                <span class="heroMetaChip">{{ activeProduct.categoria }}</span>
+                <span class="heroMetaChip">${{ activeProduct.precio | number:'1.0-0' }}</span>
+              </div>
+            </div>
+
+            <div class="product-card mainResultCard">
+              <img
+                *ngIf="activeProduct.image"
+                [src]="activeProduct.image"
+                [alt]="activeProduct.nombre"
+                class="product-image"
+              />
+              <div class="product-info">
+                <p><strong>{{ activeProduct.nombre }}</strong></p>
+                <p>{{ activeProduct.descripcion }}</p>
+                <p><strong>Stock:</strong> {{ activeProduct.stock }}</p>
+              </div>
+            </div>
+          </div>
+        </ion-card-content>
+      </ion-card>
+
+      <ng-template #emptyRecommendationState>
+        <ion-card>
+          <ion-card-content>
+            <div class="emptyResult">
+              <p>Cuando terminemos las preguntas, aqui apareceran las mejores recomendaciones.</p>
+            </div>
+          </ion-card-content>
+        </ion-card>
+      </ng-template>
+    </div>
+
+    <!-- ══════════════════════════════════════════ AGENTES EV2 ══ -->
+    <div *ngIf="activeTab === 'agents-ev2'" class="mode-panel ev2-panel">
+      <div class="ev2-agent-switch">
+        <button
+          type="button"
+          [ngClass]="ev2Mode === 'faq' ? 'ev2-switch active' : 'ev2-switch'"
+          (click)="selectEv2Mode('faq')"
+        >
+          FAQ Agent
+        </button>
+        <button
+          type="button"
+          [ngClass]="ev2Mode === 'recommendation' ? 'ev2-switch active' : 'ev2-switch'"
+          (click)="selectEv2Mode('recommendation')"
+        >
+          Recommendation Agent
+        </button>
+      </div>
+
+      <ion-card class="ev2-card">
+        <ion-card-header class="cardHeaderRow">
+          <div>
+            <ion-card-title>Agentes EV2</ion-card-title>
+            <p class="sectionLead">Respuestas limpias para el usuario y evidencia tecnica disponible bajo demanda.</p>
+          </div>
+          <div class="ev2-actions">
+            <ion-button fill="outline" color="light" size="small" (click)="persistEv2Memory()">
+              Persistir memoria
+            </ion-button>
+            <ion-button fill="outline" color="light" size="small" (click)="resetEv2Conversation()">
+              Nueva sesion
+            </ion-button>
+          </div>
+        </ion-card-header>
+
+        <ion-card-content>
+          <div class="ev2-shell">
+            <section *ngIf="ev2Mode === 'faq'" class="ev2-mode-body faq-ev2-clean">
+              <ion-card *ngIf="ev2State.answer" class="faq-ev2-answer-card">
+                <ion-card-header>
+                  <ion-card-title>Respuesta</ion-card-title>
+                </ion-card-header>
+                <ion-card-content>
+                  <p class="faq-answer">{{ ev2State.answer }}</p>
+                </ion-card-content>
+              </ion-card>
+
+              <div class="result-block" *ngIf="ev2State.faqSuggestions.length">
+                <h3>Sugerencias</h3>
+                <ul class="result-list">
+                  <li *ngFor="let item of ev2State.faqSuggestions">{{ item }}</li>
+                </ul>
+              </div>
+
+              <div class="result-block" *ngIf="ev2State.faqFeaturedProduct">
+                <h3>Producto encontrado</h3>
+                <div class="product-card">
+                  <img
+                    *ngIf="ev2State.faqFeaturedProduct.image"
+                    [src]="ev2State.faqFeaturedProduct.image"
+                    [alt]="ev2State.faqFeaturedProduct.nombre"
+                    class="product-image"
+                  />
+                  <div class="product-info">
+                    <p><strong>{{ ev2State.faqFeaturedProduct.nombre }}</strong></p>
+                    <p>{{ ev2State.faqFeaturedProduct.descripcion }}</p>
+                    <p>Precio: {{ ev2State.faqFeaturedProduct.precio | currency:'CLP':'symbol':'1.0-0' }}</p>
+                    <p>Stock: <strong>{{ ev2State.faqFeaturedProduct.stock }}</strong></p>
+                  </div>
+                </div>
+              </div>
+
+              <div class="result-block" *ngIf="ev2State.faqRelatedProducts.length">
+                <h3>Productos relacionados</h3>
+                <div class="faq-carousel">
+                  <div class="faq-carousel-track">
+                    <div class="faq-product-card" *ngFor="let item of ev2State.faqRelatedProducts">
+                      <img *ngIf="item.image" [src]="item.image" [alt]="item.nombre" class="faq-product-image" />
+                      <div class="faq-product-content">
+                        <p><strong>{{ item.nombre }}</strong></p>
+                        <p>{{ item.descripcion }}</p>
+                        <p>{{ item.precio | currency:'CLP':'symbol':'1.0-0' }}</p>
+                        <p class="faq-stock">Stock: <strong>{{ item.stock }}</strong></p>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <section *ngIf="ev2Mode === 'recommendation'" class="ev2-mode-body">
+              <div class="chatLog">
+                <article class="chatBubble assistantBubble">
+                  <span class="bubbleRole">Recommendation Agent</span>
+                  <p>{{ ev2State.answer }}</p>
+                </article>
+              </div>
+
+              <ion-item *ngIf="ev2State.recommendationStep === 'budget'">
+                <ion-label position="stacked">Presupuesto CLP</ion-label>
+                <ion-input
+                  type="text"
+                  inputmode="numeric"
+                  [value]="ev2State.budgetInput"
+                  placeholder="Ejemplo: $450.000"
+                  (ionInput)="onEv2BudgetInput($event)"
+                ></ion-input>
+              </ion-item>
+
+              <p class="formError" *ngIf="ev2State.budgetError">{{ ev2State.budgetError }}</p>
+
+              <div class="carouselShowcase" *ngIf="ev2ActiveRecommendationProduct && ev2ActiveRecommendationSlide">
+                <div class="carouselHero">
+                  <div>
+                    <p class="carouselEyebrow">{{ ev2ActiveRecommendationSlide.title }}</p>
+                    <h3 class="carouselHeadline">{{ ev2ActiveRecommendationProduct.nombre }}</h3>
+                    <p class="carouselSubtitle">{{ ev2ActiveRecommendationSlide.subtitle }}</p>
+                    <p class="carouselBody">{{ ev2ActiveRecommendationSlide.body }}</p>
+                  </div>
+                  <div class="carouselHeroMeta">
+                    <span class="heroMetaChip">{{ ev2ActiveRecommendationProduct.marca || 'Marca general' }}</span>
+                    <span class="heroMetaChip">{{ ev2ActiveRecommendationProduct.categoria || 'Componente' }}</span>
+                    <span class="heroMetaChip">${{ ev2ActiveRecommendationProduct.precio | number:'1.0-0' }}</span>
+                  </div>
+                </div>
+
+                <div class="product-card mainResultCard">
+                  <img
+                    *ngIf="ev2ActiveRecommendationProduct.image"
+                    [src]="ev2ActiveRecommendationProduct.image"
+                    [alt]="ev2ActiveRecommendationProduct.nombre"
+                    class="product-image"
+                  />
+                  <div class="product-info">
+                    <p><strong>{{ ev2ActiveRecommendationProduct.nombre }}</strong></p>
+                    <p>{{ ev2ActiveRecommendationProduct.descripcion }}</p>
+                    <p><strong>Stock:</strong> {{ ev2ActiveRecommendationProduct.stock }}</p>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <details class="ev2-disclosure" *ngIf="ev2LastTrace">
+              <summary>Ver evidencia multiagente</summary>
+              <div class="ev2-trace-card">
+                <p><strong>Agentes participantes:</strong> {{ ev2LastTrace.participants.join(', ') || 'Sin datos' }}</p>
+                <p><strong>Intent detectado:</strong> {{ ev2LastTrace.intent || 'Sin datos' }}</p>
+                <p><strong>Herramientas:</strong> {{ ev2LastTrace.tool_names.join(', ') || 'Sin tools' }}</p>
+                <p><strong>Memoria usada:</strong> {{ ev2LastTrace.memory_used ? 'Si' : 'No' }}</p>
+              </div>
+            </details>
+
+            <details class="ev2-disclosure" *ngIf="ev2LastPlan.length">
+              <summary>Ver plan de decision</summary>
+              <div class="ev2-plan">
+                <div
+                  *ngFor="let step of ev2LastPlan"
+                  [ngClass]="step.status === 'completed' ? 'ev2-step active' : 'ev2-step'"
+                >
+                  <span class="ev2-step-number">{{ step.step_number }}</span>
+                  <div>
+                    <strong>{{ step.title }}</strong>
+                    <p>{{ step.description }}</p>
+                  </div>
+                </div>
+              </div>
+            </details>
+
+            <details class="ev2-disclosure" *ngIf="ev2LastMemory?.summary">
+              <summary>Ver memoria de sesion</summary>
+              <div class="ev2-trace-card">
+                <p>{{ ev2LastMemory?.summary }}</p>
+              </div>
+            </details>
+
+            <form class="recommendationForm ev2-form" (ngSubmit)="submitEv2()">
+              <ion-item *ngIf="ev2Mode === 'faq' || ev2State.recommendationStep !== 'budget'">
+                <ion-label position="stacked">Consulta EV2</ion-label>
+                <ion-textarea
+                  name="ev2Draft"
+                  autoGrow="true"
+                  [(ngModel)]="ev2Draft"
+                  [placeholder]="ev2Placeholder"
+                ></ion-textarea>
+              </ion-item>
+
+              <div class="action-row action-row-single">
+                <ion-button expand="block" type="submit" class="gm-submit-btn" [disabled]="ev2Loading">
+                  {{ ev2ButtonLabel }}
+                </ion-button>
+              </div>
+            </form>
+          </div>
+        </ion-card-content>
+      </ion-card>
+    </div>
+
+    <!-- ══════════════════════════════════ OBSERVABILIDAD EV3 ══ -->
+    <div *ngIf="activeTab === 'observability-ev3'" class="mode-panel ev2-panel">
+      <ion-card class="ev2-card">
+        <ion-card-header class="cardHeaderRow">
+          <div>
+            <ion-card-title>Observabilidad EV3</ion-card-title>
+            <p class="sectionLead">Métricas, trazabilidad y seguridad del agente EV2 en tiempo real.</p>
+          </div>
+          <div class="ev2-actions">
+            <ion-button fill="outline" color="light" size="small" (click)="refreshEv3Data()" [disabled]="ev3Loading">
+              Actualizar
+            </ion-button>
+            <ion-button fill="outline" color="danger" size="small" (click)="clearEv3Logs()" [disabled]="ev3Loading">
+              Limpiar logs
+            </ion-button>
+          </div>
+        </ion-card-header>
+
+        <ion-card-content>
+          <div class="ev3-view-toggle">
+            <button class="ev2-switch" [ngClass]="{'active': ev3View === 'internal'}" (click)="ev3View = 'internal'">
+              📊 Dashboard interno
+            </button>
+            <button class="ev2-switch" [ngClass]="{'active': ev3View === 'external'}" (click)="openStreamlit()">
+              🔗 Dashboard externo
+            </button>
+          </div>
+
+          <div *ngIf="ev3View === 'internal'">
+            <div *ngIf="!ev3Metrics && !ev3Loading" class="ev3-empty-state">
+              <p>Realiza una consulta en <strong>Agentes EV2</strong> para ver las métricas aquí.</p>
+            </div>
+
+            <div *ngIf="ev3Loading" class="ev3-empty-state">
+              <p>Actualizando métricas...</p>
+            </div>
+
+            <!-- IL3.1 — Métricas + selector + 8 gráficos -->
+            <div *ngIf="ev3Metrics">
+              <p class="ev3-section-title">IL3.1 — Métricas de observabilidad</p>
+              <div class="ev3-kpi-grid">
+                <div class="ev3-kpi">
+                  <span class="ev3-kpi-value">{{ ev3Metrics.summary.total_requests }}</span>
+                  <span class="ev3-kpi-label">Solicitudes</span>
+                </div>
+                <div class="ev3-kpi">
+                  <span class="ev3-kpi-value">{{ ev3Metrics.summary.avg_latency_ms | number:'1.0-0' }} ms</span>
+                  <span class="ev3-kpi-label">Latencia promedio</span>
+                </div>
+                <div class="ev3-kpi">
+                  <span class="ev3-kpi-value">{{ ev3Metrics.summary.min_latency_ms | number:'1.0-0' }} ms</span>
+                  <span class="ev3-kpi-label">Latencia mínima</span>
+                </div>
+                <div class="ev3-kpi">
+                  <span class="ev3-kpi-value">{{ ev3Metrics.summary.max_latency_ms | number:'1.0-0' }} ms</span>
+                  <span class="ev3-kpi-label">Latencia máxima</span>
+                </div>
+                <div class="ev3-kpi">
+                  <span class="ev3-kpi-value">{{ ev3Metrics.summary.total_errors }}</span>
+                  <span class="ev3-kpi-label">Errores</span>
+                </div>
+                <div class="ev3-kpi">
+                  <span class="ev3-kpi-value">{{ ev3Metrics.summary.total_blocked }}</span>
+                  <span class="ev3-kpi-label">Bloqueados</span>
+                </div>
+                <div class="ev3-kpi">
+                  <span class="ev3-kpi-value">
+                    {{ ev3Metrics.summary.total_requests > 0 ? ((ev3Metrics.summary.total_requests -
+                    ev3Metrics.summary.total_errors) / ev3Metrics.summary.total_requests | percent:'1.0-0') : '—' }}
+                  </span>
+                  <span class="ev3-kpi-label">Tasa de éxito</span>
+                </div>
+                <div class="ev3-kpi">
+                  <span class="ev3-kpi-value">
+                    {{ ev3Metrics.summary.total_requests > 0 ? (ev3Metrics.summary.total_errors /
+                    ev3Metrics.summary.total_requests | percent:'1.0-0') : '—' }}
+                  </span>
+                  <span class="ev3-kpi-label">Tasa de error</span>
+                </div>
+              </div>
+
+              <p class="ev3-section-title" style="margin-top: 16px">Tipo de gráfico</p>
+              <div class="ev3-chart-selector">
+                <button
+                  *ngFor="let chart of ev3Charts"
+                  class="ev3-chart-btn"
+                  [ngClass]="{'active': ev3ChartType === chart.id}"
+                  (click)="ev3ChartType = chart.id"
+                >
+                  {{ chart.label }}
+                </button>
+              </div>
+
+              <!-- ── 8 gráficos ── -->
+              <div class="ev3-chart-area" *ngIf="ev3Metrics.call_history?.length">
+                <!-- 1. Barras horizontales — Latencia por llamada -->
+                <div *ngIf="ev3ChartType === 'hbar'" class="ev3-hbar-chart">
+                  <div *ngFor="let call of ev3Metrics.call_history | slice:0:10; let i = index" class="ev3-hbar-row">
+                    <div class="ev3-hbar-meta">
+                      <span class="ev3-hbar-index">#{{ i + 1 }}</span>
+                      <span class="ev3-hbar-intent">{{ call.intent }}</span>
+                      <span class="ev3-badge" [ngClass]="call.blocked ? 'blocked' : call.success ? 'ok' : 'error'">
+                        {{ call.blocked ? 'BLOQ' : call.success ? 'OK' : 'ERR' }}
+                      </span>
+                    </div>
+                    <div class="ev3-hbar-track">
+                      <div
+                        class="ev3-hbar-fill"
+                        [ngClass]="call.blocked ? 'blocked' : call.success ? 'ok' : 'error'"
+                        [style.width.%]="(call.duration_ms / ev3Metrics.summary.max_latency_ms) * 100"
+                      ></div>
+                    </div>
+                    <span class="ev3-hbar-ms">{{ call.duration_ms | number:'1.0-0' }} ms</span>
+                  </div>
+                </div>
+
+                <!-- 2. Barras verticales — Errores vs Éxitos vs Bloqueados -->
+                <div *ngIf="ev3ChartType === 'vbar'" class="ev3-vbar-chart">
+                  <div class="ev3-vbar-group">
+                    <div class="ev3-vbar-col">
+                      <div
+                        class="ev3-vbar-bar ok"
+                        [style.height.px]="((ev3Metrics.summary.total_requests - ev3Metrics.summary.total_errors - ev3Metrics.summary.total_blocked) / ev3Metrics.summary.total_requests) * 160"
+                      ></div>
+                      <span class="ev3-vbar-val"
+                        >{{ ev3Metrics.summary.total_requests - ev3Metrics.summary.total_errors -
+                        ev3Metrics.summary.total_blocked }}</span
+                      >
+                      <span class="ev3-vbar-label">Éxitos</span>
+                    </div>
+                    <div class="ev3-vbar-col">
+                      <div
+                        class="ev3-vbar-bar error"
+                        [style.height.px]="(ev3Metrics.summary.total_errors / ev3Metrics.summary.total_requests) * 160"
+                      ></div>
+                      <span class="ev3-vbar-val">{{ ev3Metrics.summary.total_errors }}</span>
+                      <span class="ev3-vbar-label">Errores</span>
+                    </div>
+                    <div class="ev3-vbar-col">
+                      <div
+                        class="ev3-vbar-bar blocked"
+                        [style.height.px]="(ev3Metrics.summary.total_blocked / ev3Metrics.summary.total_requests) * 160"
+                      ></div>
+                      <span class="ev3-vbar-val">{{ ev3Metrics.summary.total_blocked }}</span>
+                      <span class="ev3-vbar-label">Bloqueados</span>
+                    </div>
+                  </div>
+                  <div class="ev3-vbar-baseline"></div>
+                </div>
+
+                <!-- 3. Dona — Distribución de intents -->
+                <!-- 3. Dona — Distribución de intents -->
+                <div *ngIf="ev3ChartType === 'donut'" class="ev3-donut-wrap">
+                  <svg viewBox="0 0 120 120" class="ev3-donut-svg">
+                    <circle cx="60" cy="60" r="48" fill="none" stroke="rgba(255,255,255,0.06)" stroke-width="20" />
+
+                    <!-- Éxitos -->
+                    <circle
+                      cx="60"
+                      cy="60"
+                      r="48"
+                      fill="none"
+                      stroke="#2dd36f"
+                      stroke-width="20"
+                      stroke-linecap="round"
+                      [attr.stroke-dasharray]="
+        (((ev3Metrics.summary.total_requests
+           - ev3Metrics.summary.total_errors
+           - ev3Metrics.summary.total_blocked)
+          / ev3Metrics.summary.total_requests) * 301.6)
+        + ' 301.6'"
+                      stroke-dashoffset="75.4"
+                    />
+
+                    <!-- Errores -->
+                    <circle
+                      cx="60"
+                      cy="60"
+                      r="48"
+                      fill="none"
+                      stroke="#eb445a"
+                      stroke-width="20"
+                      stroke-linecap="round"
+                      [attr.stroke-dasharray]="
+        ((ev3Metrics.summary.total_errors
+          / ev3Metrics.summary.total_requests) * 301.6)
+        + ' 301.6'"
+                      [attr.stroke-dashoffset]="
+        75.4 - (((ev3Metrics.summary.total_requests
+                  - ev3Metrics.summary.total_errors
+                  - ev3Metrics.summary.total_blocked)
+                 / ev3Metrics.summary.total_requests) * 301.6)"
+                    />
+
+                    <!-- Bloqueados -->
+                    <circle
+                      cx="60"
+                      cy="60"
+                      r="48"
+                      fill="none"
+                      stroke="#ffc409"
+                      stroke-width="20"
+                      stroke-linecap="round"
+                      [attr.stroke-dasharray]="
+        ((ev3Metrics.summary.total_blocked
+          / ev3Metrics.summary.total_requests) * 301.6)
+        + ' 301.6'"
+                      [attr.stroke-dashoffset]="
+        75.4 - (((ev3Metrics.summary.total_requests
+                  - ev3Metrics.summary.total_blocked)
+                 / ev3Metrics.summary.total_requests) * 301.6)"
+                    />
+
+                    <text x="60" y="56" text-anchor="middle" fill="#ffffff" font-size="14" font-weight="700">
+                      {{ ev3Metrics.summary.total_requests }}
+                    </text>
+                    <text x="60" y="70" text-anchor="middle" fill="#bec5e2" font-size="7">total</text>
+                  </svg>
+
+                  <div class="ev3-donut-legend">
+                    <div class="ev3-donut-item">
+                      <span class="ev3-donut-dot ok"></span> Éxitos: {{ ev3Metrics.summary.total_requests -
+                      ev3Metrics.summary.total_errors - ev3Metrics.summary.total_blocked }}
+                    </div>
+                    <div class="ev3-donut-item">
+                      <span class="ev3-donut-dot error"></span> Errores: {{ ev3Metrics.summary.total_errors }}
+                    </div>
+                    <div class="ev3-donut-item">
+                      <span class="ev3-donut-dot blocked"></span> Bloqueados: {{ ev3Metrics.summary.total_blocked }}
+                    </div>
+                  </div>
+                </div>
+
+                <!-- 4. Línea — Latencia en el tiempo -->
+                <div *ngIf="ev3ChartType === 'line'" class="ev3-line-wrap">
+                  <svg [attr.viewBox]="'0 0 300 100'" class="ev3-line-svg" preserveAspectRatio="none">
+                    <defs>
+                      <linearGradient id="lineGrad" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stop-color="#33c8ff" stop-opacity="0.4" />
+                        <stop offset="100%" stop-color="#33c8ff" stop-opacity="0" />
+                      </linearGradient>
+                    </defs>
+                    <polyline
+                      [attr.points]="getLinePoints(ev3Metrics.call_history)"
+                      fill="none"
+                      stroke="#33c8ff"
+                      stroke-width="2"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    />
+                  </svg>
+                  <div class="ev3-line-labels">
+                    <span *ngFor="let call of ev3Metrics.call_history | slice:0:10" class="ev3-line-label">
+                      {{ call.intent | slice:0:3 }}
+                    </span>
+                  </div>
+                </div>
+
+                <!-- 5. Gauge — Tasa de éxito -->
+                <div *ngIf="ev3ChartType === 'gauge'" class="ev3-gauge-wrap">
+                  <svg viewBox="0 0 200 120" class="ev3-gauge-svg">
+                    <!-- Arco de fondo -->
+                    <path
+                      d="M 20 100 A 80 80 0 0 1 180 100"
+                      fill="none"
+                      stroke="rgba(255,255,255,0.08)"
+                      stroke-width="18"
+                      stroke-linecap="round"
+                    />
+
+                    <!-- Arco de progreso (tasa de éxito) -->
+                    <path
+                      d="M 20 100 A 80 80 0 0 1 180 100"
+                      fill="none"
+                      [attr.stroke]="getGaugeColor()"
+                      stroke-width="18"
+                      stroke-linecap="round"
+                      [attr.stroke-dasharray]="251.2 + ' 251.2'"
+                      [attr.stroke-dashoffset]="251.2 - (getSuccessRate() * 251.2)"
+                    />
+
+                    <!-- Aguja -->
+                    <line
+                      x1="100"
+                      y1="100"
+                      [attr.x2]="100 + 65 * cosDeg(180 - getSuccessRate() * 180)"
+                      [attr.y2]="100 - 65 * sinDeg(180 - getSuccessRate() * 180)"
+                      stroke="#ffffff"
+                      stroke-width="3"
+                      stroke-linecap="round"
+                    />
+                    <circle cx="100" cy="100" r="7" fill="#ffffff" />
+
+                    <!-- Texto central -->
+                    <text x="100" y="80" text-anchor="middle" fill="#ffffff" font-size="22" font-weight="800">
+                      {{ getSuccessRate() * 100 | number:'1.0-0' }}%
+                    </text>
+                    <text x="100" y="98" text-anchor="middle" fill="#8a93b8" font-size="9" letter-spacing="1">
+                      ÉXITO
+                    </text>
+                  </svg>
+                </div>
+                <!-- 6. Heatmap — Latencia por celda -->
+                <div *ngIf="ev3ChartType === 'heatmap'" class="ev3-heatmap-wrap">
+                  <div class="ev3-heatmap-grid">
+                    <div
+                      *ngFor="let call of ev3Metrics.call_history | slice:0:15; let i = index"
+                      class="ev3-heatmap-cell"
+                      [style.background]="getHeatmapColor(call.duration_ms)"
+                    >
+                      <span class="ev3-heatmap-label">#{{ i + 1 }} {{ call.intent | slice:0:4 }}</span>
+                      <span class="ev3-heatmap-ms">{{ call.duration_ms | number:'1.0-0' }} ms</span>
+                    </div>
+                  </div>
+
+                  <div class="ev3-heatmap-legend">
+                    <span>Rápido</span>
+                    <div class="ev3-heatmap-scale"></div>
+                    <span>Lento</span>
+                  </div>
+                </div>
+                <!-- 7. Stacked — Inputs vs Outputs vs Errores -->
+                <div *ngIf="ev3ChartType === 'stacked'" class="ev3-stacked-wrap">
+                  <div class="ev3-stacked-bar">
+                    <div class="ev3-stacked-seg inputs" [style.flex]="ev3Metrics.summary.total_requests">
+                      <span>{{ ev3Metrics.summary.total_requests }} inputs</span>
+                    </div>
+                    <div class="ev3-stacked-seg outputs" [style.flex]="getOutputsCount()">
+                      <span>{{ getOutputsCount() }} outputs</span>
+                    </div>
+                    <div class="ev3-stacked-seg errors" [style.flex]="ev3Metrics.summary.total_errors || 0.0001">
+                      <span>{{ ev3Metrics.summary.total_errors }} errores</span>
+                    </div>
+                  </div>
+
+                  <div class="ev3-stacked-legend">
+                    <span><span class="ev3-donut-dot inputs"></span> Inputs (solicitudes)</span>
+                    <span><span class="ev3-donut-dot outputs"></span> Outputs (respuestas OK)</span>
+                    <span><span class="ev3-donut-dot errors"></span> Errores</span>
+                  </div>
+                </div>
+                <!-- 8. Logs — Vista de terminal -->
+                <div *ngIf="ev3ChartType === 'logs'" class="ev3-log-terminal">
+                  <div class="ev3-log-terminal-header">
+                    EV3 · call_history
+                    <span class="ev3-log-terminal-count">{{ ev3Metrics.call_history?.length || 0 }} registros</span>
+                  </div>
+
+                  <div class="ev3-log-terminal-body">
+                    <div *ngFor="let call of ev3Metrics.call_history | slice:0:20; let i = index" class="ev3-log-line">
+                      <span class="ev3-log-key">#{{ i + 1 }}</span>
+
+                      <span
+                        [ngClass]="call.blocked ? 'ev3-log-trace' : call.success ? 'ev3-log-ok' : 'ev3-log-trace'"
+                        [style.color]="call.blocked ? '#ffc409' : call.success ? '#2dd36f' : '#eb445a'"
+                      >
+                        {{ call.blocked ? 'BLOQ' : call.success ? 'OK' : 'ERR' }}
+                      </span>
+
+                      <span class="ev3-log-intent">{{ call.intent }}</span>
+
+                      <span class="ev3-log-ms">{{ call.duration_ms | number:'1.0-0' }} ms</span>
+
+                      <span class="ev3-log-trace" *ngIf="call.trace_id">{{ call.trace_id | slice:0:8 }}</span>
+                    </div>
+
+                    <div *ngIf="!ev3Metrics.call_history?.length" class="ev3-log-line">
+                      <span class="ev3-log-trace">sin registros todavía</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div></ion-card-content
+        ></ion-card
+      >
+    </div>
+  </div></ion-content
+>
